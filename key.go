@@ -22,11 +22,13 @@ type Key struct {
 	cost    int // bytes of the cell the node was read from
 }
 
-// sameName compares two names the way Windows does: UTF-16 code unit by code
-// unit, after mapping each unit to upper case on its own (a surrogate maps to
-// itself, so non-BMP letters are never folded). It is not Unicode case
-// folding: the Kelvin sign (U+212A) does not match "k", which strings.EqualFold
-// would accept.
+// sameName compares two names the way the Windows registry does in principle:
+// UTF-16 code unit by code unit, after mapping each unit to upper case on its
+// own (a surrogate maps to itself, so non-BMP letters are never folded). It is
+// not Unicode case folding: the Kelvin sign (U+212A) does not match "k", which
+// strings.EqualFold would accept. The mapping is Go's simple upper-casing, not
+// Windows' own $UpCase table, so exotic letters (Georgian, Cherokee, dotless i)
+// may differ from Windows; ASCII and Latin-1 names behave the same.
 func sameName(a, b string) bool {
 	ua, ub := utf16.Encode([]rune(a)), utf16.Encode([]rune(b))
 	for i := 0; i < len(ua) && i < len(ub); i++ {

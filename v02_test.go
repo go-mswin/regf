@@ -72,6 +72,28 @@ func TestSameName(t *testing.T) {
 	}
 }
 
+// The lookups themselves use sameName: the Kelvin sign case-folds to k under
+// strings.EqualFold, but is not upper-cased to K, so it must not match.
+func TestLookupUsesWindowsNameMatching(t *testing.T) {
+	root := &bn{name: "ROOT", kids: []*bn{{name: "K", vals: []bv{
+		{"K", TypeSZ, sz("v"), 0},
+	}}}}
+	b := buildHive(6, 6, root)
+	h := open(t, b)
+	if _, err := h.Key("k"); err != nil {
+		t.Fatalf("ascii case: %v", err)
+	}
+	if _, err := h.Key("K"); err == nil {
+		t.Error("Key matched the Kelvin sign")
+	}
+	if err := h.SetString(memFile(append([]byte(nil), b...)), "K", "k", "x"); err != nil {
+		t.Fatalf("value ascii case: %v", err)
+	}
+	if err := h.SetString(memFile(append([]byte(nil), b...)), "K", "K", "x"); !errors.Is(err, ErrValueNotFound) {
+		t.Errorf("value matched the Kelvin sign: %v", err)
+	}
+}
+
 // Cells start on 8-byte boundaries and are a multiple of 8 bytes long.
 func TestCellAlignment(t *testing.T) {
 	t.Run("size", func(t *testing.T) {

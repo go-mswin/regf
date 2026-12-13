@@ -36,8 +36,9 @@ numbers differ). Order of writes: bump the primary sequence and checksum, patch
 the value, set the secondary sequence equal and recompute the checksum.
 
 It also refuses a hive a kernel transaction holds (`ErrLocked`: base block
-flags bit 0x1), and names are matched the way Windows matches them, by upper
-case UTF-16 code unit, not by Unicode case folding.
+flags bit 0x1), and names are matched by upper-cased UTF-16 code unit, not by
+Unicode case folding (Go's simple upper-casing, not Windows' own table: exotic
+letters may differ, ASCII and Latin-1 agree).
 
 **An interrupted edit leaves the hive dirty.** The primary sequence number is
 bumped before the data is touched, so a crash or a failed write between the
