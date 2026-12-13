@@ -2,6 +2,7 @@ package regf
 
 import (
 	"errors"
+	"strings"
 	"testing"
 )
 
@@ -24,7 +25,8 @@ func TestCellBounds(t *testing.T) {
 		"last bytes":         h.binsSize - 4,
 		"past the hive":      h.binsSize + 4096,
 	} {
-		if _, _, err := h.cell(off); !errors.Is(err, ErrCorrupt) {
+		err := noPanic(func() error { _, _, err := h.cell(off); return err })
+		if !errors.Is(err, ErrCorrupt) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
@@ -124,4 +126,100 @@ type countR struct {
 func (c *countR) ReadAt(p []byte, off int64) (int, error) {
 	c.n++
 	return c.r.ReadAt(p, off)
+}
+
+// refix recomputes the base block checksum after a test edited the header.
+func refix(b []byte) []byte {
+	put32(b[checksumOff:], checksum(b[:baseBlockSize]))
+	return b
+}
+
+func TestSetStringBadSignature(t *testing.T) {
+	good := sampleHive(6)
+	h := open(t, good)
+	bad := refix(append([]byte(nil), good...))
+	bad[0] = 'x'
+	refix(bad) // a valid checksum: only the signature is wrong
+	h.r = memFile(bad)
+	w := memFile(append([]byte(nil), good...))
+	err := h.SetString(w, pathCN, "ComputerName", "x")
+	if !errors.Is(err, ErrCorrupt) || !strings.Contains(err.Error(), "signature") {
+		t.Fatalf("got %v", err)
+	}
+}
+
+func bigTree(chars int) *bn {
+	return &bn{name: "ROOT", kids: []*bn{{name: "K", vals: []bv{
+		{"S", TypeSZ, sz(strings.Repeat("a", chars)), 0},
+	}}}}
+}
+
+func TestSetStringNeedsBigData(t *testing.T) {
+	// a value stored as big data cannot be edited in place
+	big := buildHive(6, 6, bigTree(10000))
+	h := open(t, big)
+	w := memFile(append([]byte(nil), big...))
+	err := h.SetString(w, "K", "S", "short")
+	if !errors.Is(err, ErrNoRoom) || !strings.Contains(err.Error(), "big data") {
+		t.Fatalf("big value: %v", err)
+	}
+	if string(w) != string(big) {
+		t.Fatal("a refused edit wrote")
+	}
+	// a small value whose cell has room for more than one segment: the new
+	// data would need big data in this minor version, so it is refused
+	plain := buildHive(6, 6, &bn{name: "ROOT", kids: []*bn{{name: "K", vals: []bv{
+		{"S", TypeSZ, sz("small"), 20000},
+	}}}})
+	h = open(t, plain)
+	w = memFile(append([]byte(nil), plain...))
+	err = h.SetString(w, "K", "S", strings.Repeat("b", 9000))
+	if !errors.Is(err, ErrNoRoom) || !strings.Contains(err.Error(), "big data") {
+		t.Fatalf("oversized plain cell: %v", err)
+	}
+	if string(w) != string(plain) {
+		t.Fatal("a refused edit wrote")
+	}
+}
+
+func TestCurrentControlSetRefusals(t *testing.T) {
+	mk := func(vals ...bv) []byte {
+		return buildHive(6, 6, &bn{name: "ROOT", kids: []*bn{
+			{name: "Select", vals: vals}, {name: "ControlSet001"},
+		}})
+	}
+	cases := map[string][]byte{
+		"not a dword":    mk(bv{"Current", TypeSZ, sz("1"), 0}),
+		"dword too long": mk(bv{"Current", TypeDWord, []byte{1, 0, 0, 0, 0, 0, 0, 0}, 0}),
+		"zero":           mk(bv{"Current", TypeDWord, dword(0), 0}),
+		"1000":           mk(bv{"Current", TypeDWord, dword(1000), 0}),
+	}
+	for name, b := range cases {
+		if _, err := open(t, b).CurrentControlSet(); !errors.Is(err, ErrCorrupt) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if _, err := open(t, mk()).CurrentControlSet(); !errors.Is(err, ErrValueNotFound) {
+		t.Errorf("no Current: %v", err)
+	}
+	nosel := buildHive(6, 6, &bn{name: "ROOT", kids: []*bn{{name: "ControlSet001"}}})
+	if _, err := open(t, nosel).CurrentControlSet(); !errors.Is(err, ErrKeyNotFound) {
+		t.Errorf("no Select: %v", err)
+	}
+	if n, err := open(t, mk(bv{"Current", TypeDWord, dword(999), 0})).CurrentControlSet(); err == nil {
+		t.Errorf("999 has no key but resolved to %q", n)
+	}
+}
+
+func TestOpenBinsSize(t *testing.T) {
+	good := sampleHive(6)
+	for name, v := range map[string]uint32{"zero": 0, "unaligned": le32(good[40:]) + 8} {
+		b := append([]byte(nil), good...)
+		put32(b[40:], v)
+		refix(b)
+		_, err := Open(memFile(b), int64(len(b)))
+		if !errors.Is(err, ErrCorrupt) || !strings.Contains(err.Error(), "bins size") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
 }

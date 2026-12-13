@@ -173,9 +173,9 @@ func (h *Hive) MinorVersion() uint32 { return h.minor }
 // cell returns the data of the allocated cell at rel offset off (the bytes
 // after its 4-byte size) and the file offset of that data.
 func (h *Hive) cell(off uint32) ([]byte, int64, error) {
-	if off < hbinHdrSize || uint64(off)+8 > uint64(h.binsSize) {
-		return nil, 0, corrupt("cell offset %#x out of range", off)
-	}
+	// The bin lookup below subsumes a range check on off: an offset past the
+	// bins finds no bin, one before the first bin body fails the header test,
+	// and a cell reaching past its bin fails the end test further down.
 	i := sort.Search(len(h.bins), func(i int) bool { return h.bins[i].start+h.bins[i].size > off })
 	if i == len(h.bins) || off < h.bins[i].start+hbinHdrSize {
 		return nil, 0, corrupt("cell offset %#x is not inside a bin body", off)

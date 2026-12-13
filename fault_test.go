@@ -94,8 +94,8 @@ func TestReadFailures(t *testing.T) {
 				}
 				break
 			}
-			if err == nil {
-				t.Errorf("%s: read #%d failed and the operation returned nil", name, at)
+			if !errors.Is(err, errInjected) {
+				t.Errorf("%s: read #%d failed and the operation returned %v, not the read error", name, at, err)
 			}
 		}
 	}
@@ -108,8 +108,8 @@ func TestSetStringReadFailure(t *testing.T) {
 	h := open(t, good)
 	h.r = &failR{m: memFile(good), at: 1}
 	w := memFile(append([]byte(nil), good...))
-	if err := h.SetString(w, pathCN, "ComputerName", "x"); err == nil {
-		t.Fatal("edit succeeded without reading the base block")
+	if err := h.SetString(w, pathCN, "ComputerName", "x"); !errors.Is(err, errInjected) {
+		t.Fatalf("edit without reading the base block: %v", err)
 	}
 	if string(w) != string(good) {
 		t.Fatal("a refused edit wrote")

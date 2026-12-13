@@ -132,9 +132,7 @@ func (h *Hive) subkeyOffsets(listOff, max uint32) ([]uint32, error) {
 		if err != nil {
 			return err
 		}
-		if len(d) < 4 {
-			return corrupt("subkey list %#x too short", off)
-		}
+		// cell() returns at least 4 bytes (a cell is >= 8 including its size)
 		n := int(le16(d[2:]))
 		var stride int
 		switch string(d[:2]) {
