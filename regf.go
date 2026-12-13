@@ -186,13 +186,11 @@ func (h *Hive) cell(off uint32) ([]byte, int64, error) {
 	if err != nil {
 		return nil, 0, fmt.Errorf("regf: reading cell %#x: %w", off, err)
 	}
+	// allocated cells carry a negative size; a free one (>= 0) gives n <= 0
 	s := int64(int32(le32(sb)))
-	if s >= 0 {
-		return nil, 0, corrupt("cell %#x is not allocated", off)
-	}
 	n := -s
 	if n < 8 || int64(off)+n > end {
-		return nil, 0, corrupt("cell %#x has size %d", off, n)
+		return nil, 0, corrupt("cell %#x is free or has size %d", off, s)
 	}
 	d, err := safeio.ReadAtFull(h.r, fo+4, n-4, h.size)
 	if err != nil {

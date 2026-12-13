@@ -332,9 +332,8 @@ func (h *Hive) readBig(off, size uint32) ([]byte, error) {
 		}
 		out = append(out, s[:want]...)
 	}
-	if uint32(len(out)) != size {
-		return nil, corrupt("db %#x yielded %d bytes of %d", off, len(out), size)
-	}
+	// n*bigDataSeg >= size (checked above) and each of the n segments adds
+	// min(bigDataSeg, remaining) bytes, so len(out) == size here.
 	return out, nil
 }
 

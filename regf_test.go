@@ -411,7 +411,7 @@ func TestCorruptStructures(t *testing.T) {
 		if err != nil {
 			return // refused at Open: fine
 		}
-		if err := use(h); err == nil {
+		if err := noPanic(func() error { return use(h) }); err == nil {
 			t.Errorf("%s: no error", name)
 		} else if !errors.Is(err, ErrCorrupt) {
 			t.Errorf("%s: error %v is not ErrCorrupt", name, err)
@@ -535,7 +535,9 @@ func TestByteFlipsNeverPanic(t *testing.T) {
 		b := append([]byte(nil), good...)
 		b[i] ^= 0xFF
 		if h, err := Open(memFile(b), int64(len(b))); err == nil {
-			_ = walk(h)
+			if err := noPanic(func() error { return walk(h) }); err != nil && strings.HasPrefix(err.Error(), "panic") {
+				t.Fatalf("flip at %d: %v", i, err)
+			}
 		}
 	}
 }
