@@ -133,15 +133,36 @@ func (h *Hive) SetString(w io.WriterAt, keyPath, valueName, s string) error {
 	if err := writeFull(w, begin, 0); err != nil {
 		return err
 	}
+	if err := syncIf(w); err != nil {
+		return err
+	}
 	// phase 2: the data
 	for _, p := range patches {
 		if err := writeFull(w, p.b, p.off); err != nil {
 			return err
 		}
 	}
+	if err := syncIf(w); err != nil {
+		return err
+	}
 	// phase 3: secondary sequence = primary, checksum
 	end := append([]byte(nil), begin...)
 	binary.LittleEndian.PutUint32(end[8:], seq1+1)
 	binary.LittleEndian.PutUint32(end[checksumOff:], checksum(end))
-	return writeFull(w, end, 0)
+	if err := writeFull(w, end, 0); err != nil {
+		return err
+	}
+	return syncIf(w)
+}
+
+// syncIf flushes w to stable storage when it can (an *os.File can), so the
+// phases reach the disk in order: a power loss then leaves a hive that reads
+// as dirty, never a torn one that reads as clean.
+func syncIf(w io.WriterAt) error {
+	if s, ok := w.(interface{ Sync() error }); ok {
+		if err := s.Sync(); err != nil {
+			return fmt.Errorf("regf: sync: %w", err)
+		}
+	}
+	return nil
 }

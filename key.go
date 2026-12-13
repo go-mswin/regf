@@ -111,11 +111,18 @@ func (k *Key) Subkeys() ([]*Key, error) {
 	if err != nil {
 		return nil, err
 	}
+	// Distinct nodes occupy distinct cells, so their names total at most the
+	// bins; a list that repeats one node with a long name exceeds that.
+	var spent uint64
 	out := make([]*Key, 0, len(offs))
 	for _, o := range offs {
 		c, err := h.nk(o)
 		if err != nil {
 			return nil, err
+		}
+		spent += uint64(len(c.name)) + 80
+		if spent > uint64(h.binsSize) {
+			return nil, corrupt("key %q subkeys repeat nodes beyond the hive size", k.name)
 		}
 		out = append(out, c)
 	}
@@ -237,11 +244,18 @@ func (k *Key) vks() ([]*vk, error) {
 	if uint64(k.nval)*4 > uint64(len(d)) {
 		return nil, corrupt("key %q value list overruns its cell", k.name)
 	}
+	// Distinct values occupy distinct cells, so the data and names they hold
+	// total at most the bins; a list that repeats one big value exceeds that.
+	var spent uint64
 	out := make([]*vk, 0, k.nval)
 	for i := 0; i < int(k.nval); i++ {
 		v, err := h.readVK(le32(d[4*i:]))
 		if err != nil {
 			return nil, err
+		}
+		spent += uint64(len(v.Data)) + uint64(len(v.Name)) + 20
+		if spent > uint64(h.binsSize) {
+			return nil, corrupt("key %q values repeat records beyond the hive size", k.name)
 		}
 		out = append(out, v)
 	}
