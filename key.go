@@ -18,6 +18,7 @@ type Key struct {
 	subList uint32
 	nval    uint32
 	valList uint32
+	cost    int // bytes of the cell the node was read from
 }
 
 // Name returns the key's own name.
@@ -61,6 +62,7 @@ func (h *Hive) nk(off uint32) (*Key, error) {
 		subList: le32(d[28:]),
 		nval:    le32(d[36:]),
 		valList: le32(d[40:]),
+		cost:    len(d),
 	}, nil
 }
 
@@ -120,7 +122,7 @@ func (k *Key) Subkeys() ([]*Key, error) {
 		if err != nil {
 			return nil, err
 		}
-		spent += uint64(len(c.name)) + 80
+		spent += uint64(c.cost)
 		if spent > uint64(h.binsSize) {
 			return nil, corrupt("key %q subkeys repeat nodes beyond the hive size", k.name)
 		}
@@ -132,12 +134,18 @@ func (k *Key) Subkeys() ([]*Key, error) {
 // subkeyOffsets expands a li/lf/lh/ri list into at most max node offsets.
 func (h *Hive) subkeyOffsets(listOff, max uint32) ([]uint32, error) {
 	budget := safeio.NewLoopGuard(int(max))
+	var spent uint64
 	var out []uint32
 	var visit func(off uint32, top bool) error
 	visit = func(off uint32, top bool) error {
 		d, _, err := h.cell(off)
 		if err != nil {
 			return err
+		}
+		// distinct lists are distinct cells: repeats of one big list are refused
+		spent += uint64(len(d))
+		if spent > uint64(h.binsSize) {
+			return corrupt("subkey lists repeat cells beyond the hive size")
 		}
 		// cell() returns at least 4 bytes (a cell is >= 8 including its size)
 		n := int(le16(d[2:]))
@@ -230,6 +238,7 @@ type vk struct {
 	cellCap int   // capacity of that cell data
 	bigData bool
 	hasCell bool
+	cost    int // bytes read for this record: its cell plus its data cell
 }
 
 func (k *Key) vks() ([]*vk, error) {
@@ -253,7 +262,7 @@ func (k *Key) vks() ([]*vk, error) {
 		if err != nil {
 			return nil, err
 		}
-		spent += uint64(len(v.Data)) + uint64(len(v.Name)) + 20
+		spent += uint64(v.cost)
 		if spent > uint64(h.binsSize) {
 			return nil, corrupt("key %q values repeat records beyond the hive size", k.name)
 		}
@@ -274,7 +283,7 @@ func (h *Hive) readVK(off uint32) (*vk, error) {
 	if 20+nl > len(d) {
 		return nil, corrupt("value %#x name length %d overruns its cell", off, nl)
 	}
-	v := &vk{off: off, dataOff: fo, rawSize: le32(d[4:]), dataRef: le32(d[8:])}
+	v := &vk{off: off, dataOff: fo, rawSize: le32(d[4:]), dataRef: le32(d[8:]), cost: len(d)}
 	v.Name = decodeName(d[20:20+nl], le16(d[16:])&1 != 0)
 	v.Type = le32(d[12:])
 	v.inline = v.rawSize&inlineBit != 0
@@ -292,6 +301,7 @@ func (h *Hive) readVK(off uint32) (*vk, error) {
 		if err != nil {
 			return nil, err
 		}
+		v.cost += len(v.Data)
 	default:
 		c, cfo, err := h.cell(v.dataRef)
 		if err != nil {
@@ -301,6 +311,7 @@ func (h *Hive) readVK(off uint32) (*vk, error) {
 			return nil, corrupt("value %q size %d exceeds its cell (%d)", v.Name, v.size, len(c))
 		}
 		v.hasCell, v.cellOff, v.cellCap = true, cfo, len(c)
+		v.cost += len(c)
 		v.Data = c[:v.size]
 	}
 	return v, nil

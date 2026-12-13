@@ -35,6 +35,67 @@ func TestRepeatedRecordsAreBounded(t *testing.T) {
 			t.Fatalf("repeated value record: %v", err)
 		}
 	})
+	t.Run("small values in big cells", func(t *testing.T) {
+		// each record declares a few bytes but points at a cell of 30000
+		b := buildHive(6, 6, &bn{name: "ROOT", kids: []*bn{{name: "K", vals: []bv{
+			{"A", TypeSZ, sz("a"), 30000},
+			{"B", TypeSZ, sz("b"), 0},
+			{"C", TypeSZ, sz("c"), 0},
+		}}}})
+		h := open(t, b)
+		k, err := h.Key("K")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := k.Values(); err != nil {
+			t.Fatalf("honest hive: %v", err)
+		}
+		_, fo, err := h.cell(k.valList)
+		if err != nil {
+			t.Fatal(err)
+		}
+		first := le32(b[fo:])
+		put32(b[fo+4:], first)
+		put32(b[fo+8:], first)
+		if _, err := k.Values(); !errors.Is(err, ErrCorrupt) {
+			t.Fatalf("repeated small value in a big cell: %v", err)
+		}
+	})
+	t.Run("subkey lists", func(t *testing.T) {
+		// an ri whose entries all name one big (empty) list cell
+		b := buildHive(6, 1, &bn{name: "ROOT", kids: []*bn{
+			{name: "K", vals: []bv{{"A", TypeSZ, sz("a"), 30000}}},
+			{name: "P", kids: []*bn{{name: "X"}, {name: "Y"}, {name: "Z"}}},
+		}})
+		h := open(t, b)
+		k, err := h.Key("K")
+		if err != nil {
+			t.Fatal(err)
+		}
+		vs, err := k.vks()
+		if err != nil || len(vs) != 1 {
+			t.Fatalf("vks: %v", err)
+		}
+		bigOff := le32(b[vs[0].dataOff+8:]) // data cell offset of the value
+		copy(b[vs[0].cellOff:], "li\x00\x00")
+		p, err := h.Key("P")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := p.Subkeys(); err != nil {
+			t.Fatalf("honest hive: %v", err)
+		}
+		_, fo, err := h.cell(p.subList)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i := 0; i < 3; i++ {
+			put32(b[int(fo)+4+4*i:], bigOff)
+		}
+		if _, err := p.Subkeys(); !errors.Is(err, ErrCorrupt) {
+			t.Fatalf("repeated big list cell: %v", err)
+		}
+	})
 	t.Run("subkeys", func(t *testing.T) {
 		b := buildHive(6, 6, &bn{name: "ROOT", kids: []*bn{{name: "P", kids: []*bn{
 			{name: "A" + strings.Repeat("x", 50000)},
