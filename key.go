@@ -3,6 +3,7 @@ package regf
 import (
 	"fmt"
 	"strings"
+	"unicode"
 	"unicode/utf16"
 
 	"github.com/go-volumes/safeio"
@@ -20,6 +21,23 @@ type Key struct {
 	valList uint32
 	cost    int // bytes of the cell the node was read from
 }
+
+// sameName compares two names the way Windows does: UTF-16 code unit by code
+// unit, after mapping each unit to upper case on its own (a surrogate maps to
+// itself, so non-BMP letters are never folded). It is not Unicode case
+// folding: the Kelvin sign (U+212A) does not match "k", which strings.EqualFold
+// would accept.
+func sameName(a, b string) bool {
+	ua, ub := utf16.Encode([]rune(a)), utf16.Encode([]rune(b))
+	for i := 0; i < len(ua) && i < len(ub); i++ {
+		if upcase(ua[i]) != upcase(ub[i]) {
+			return false
+		}
+	}
+	return len(ua) == len(ub)
+}
+
+func upcase(u uint16) uint16 { return uint16(unicode.ToUpper(rune(u))) }
 
 // Name returns the key's own name.
 func (k *Key) Name() string { return k.name }
@@ -86,7 +104,7 @@ func (h *Hive) Key(path string) (*Key, error) {
 		}
 		var next *Key
 		for _, s := range subs {
-			if strings.EqualFold(s.name, part) {
+			if sameName(s.name, part) {
 				next = s
 				break
 			}
@@ -379,7 +397,7 @@ func (k *Key) findVK(name string) (*vk, error) {
 		return nil, err
 	}
 	for _, v := range vs {
-		if strings.EqualFold(v.Name, name) {
+		if sameName(v.Name, name) {
 			return v, nil
 		}
 	}

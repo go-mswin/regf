@@ -35,6 +35,18 @@ nothing. It refuses a dirty hive (`ErrDirty`: primary and secondary sequence
 numbers differ). Order of writes: bump the primary sequence and checksum, patch
 the value, set the secondary sequence equal and recompute the checksum.
 
+It also refuses a hive a kernel transaction holds (`ErrLocked`: base block
+flags bit 0x1), and names are matched the way Windows matches them, by upper
+case UTF-16 code unit, not by Unicode case folding.
+
+**An interrupted edit leaves the hive dirty.** The primary sequence number is
+bumped before the data is touched, so a crash or a failed write between the
+two sequence updates leaves a hive that reads as dirty (`Dirty()`), and
+`SetString` then refuses it. If stale `.LOG1`/`.LOG2` files sit beside such a
+hive, Windows may replay them over it: delete or regenerate them after an
+edit that did not finish. A clone of a golden image without logs has nothing
+to replay.
+
 ## Security
 
 Every offset, size and count is bounded; subkey lists are cycle-guarded; bounds
