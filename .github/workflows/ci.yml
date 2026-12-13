@@ -1,0 +1,158 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  COVERAGE_FLOOR: "94.0"
+
+jobs:
+  # regf is a pure on-disk parser: it builds and tests on every GOOS. These
+  # lanes run it natively on the two architectures GitHub hosts.
+  native:
+    name: native ${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runs-on: ubuntu-latest
+          - arch: arm64
+            runs-on: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runs-on }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version: '1.27.4'
+          check-latest: true
+          cache: true
+
+      # hivex is the foreign reader: it opens a hive WE edited, so the verdict
+      # on our checksum, sequence numbers and value cells is another
+      # implementation's, not our own.
+      - name: hivex, as the oracle
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq libhivex-bin
+
+      - name: Format
+        run: test -z "$(gofmt -l .)"
+
+      - name: Vet
+        run: go vet ./...
+
+      - name: Build
+        run: go build ./...
+
+      - name: Test (race + coverage)
+        env:
+          # A skip here would look exactly like a pass.
+          REGF_REQUIRE_HIVEX: "1"
+        run: go test -race -coverprofile=cover.out -covermode=atomic ./...
+
+      - name: Enforce coverage floor
+        run: |
+          set -euo pipefail
+          pct=$(go tool cover -func=cover.out | awk '/^total:/ {sub(/%/,"",$3); print $3}')
+          echo "total coverage: ${pct}%"
+          awk -v p="$pct" -v f="$COVERAGE_FLOOR" 'BEGIN { exit (p+0 >= f+0) ? 0 : 1 }' \
+            || { echo "coverage ${pct}% below floor ${COVERAGE_FLOOR}%"; exit 1; }
+
+      - name: Upload coverage report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: coverage-${{ matrix.arch }}
+          path: cover.out
+          if-no-files-found: ignore
+
+  vuln:
+    name: govulncheck
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: '1.27.4'
+          check-latest: true
+      - name: govulncheck
+        run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+
+  # Emulated lanes: a static (CGO_ENABLED=0) test binary under QEMU. s390x is
+  # big-endian, which exercises the explicit little-endian decoding of every
+  # on-disk field. No hivex here: the oracle tests skip (native lanes require it).
+  emulated:
+    name: emulated ${{ matrix.arch }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: riscv64
+            image: debian:trixie
+            qemu: rv64,v=true,vlen=128
+          - arch: loong64
+            image: ghcr.io/loong64/debian:trixie
+            qemu: la464
+          - arch: ppc64le
+            image: debian:trixie
+            qemu: power9
+          - arch: s390x
+            image: debian:trixie
+            qemu: qemu
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version: '1.27.4'
+          check-latest: true
+          cache: true
+
+      - name: Register QEMU binfmt handlers
+        run: docker run --rm --privileged tonistiigi/binfmt --install all
+
+      - name: Cross-compile the test binary
+        env:
+          GOOS: linux
+          GOARCH: ${{ matrix.arch }}
+          CGO_ENABLED: "0"
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/tests
+          go test -c -o /tmp/tests/regf.test .
+          cp -a testdata /tmp/tests/testdata
+          ls -la /tmp/tests
+
+      - name: Run the test binary under QEMU (${{ matrix.arch }})
+        env:
+          QEMU_CPU: ${{ matrix.qemu }}
+        run: |
+          set -euo pipefail
+          # Pull once, with retries: a registry timeout must not red the lane.
+          for attempt in 1 2 3; do
+            if docker pull --platform linux/${{ matrix.arch }} ${{ matrix.image }}; then
+              break
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              echo "::error::could not pull ${{ matrix.image }} after 3 attempts"
+              exit 1
+            fi
+            sleep $((attempt * 10))
+          done
+          docker run --rm \
+            --platform linux/${{ matrix.arch }} \
+            -e QEMU_CPU="${QEMU_CPU}" \
+            --user 1000:1000 \
+            -v /tmp/tests:/t -w /t \
+            ${{ matrix.image }} \
+            ./regf.test -test.short -test.v
