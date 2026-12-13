@@ -49,6 +49,16 @@ func writeFull(w io.WriterAt, p []byte, off int64) error {
 // incremented (with a fresh checksum) before the data is touched, and the
 // secondary sequence is set equal to it (checksum again) afterwards, so a
 // crash in between leaves a hive that reads as dirty, not as a torn clean one.
+//
+// A hive whose base block flags say a kernel transaction holds it (bit 0x1)
+// is refused with [ErrLocked].
+//
+// An interrupted edit leaves the hive DIRTY: the primary sequence number was
+// already incremented. If .LOG1/.LOG2 files of an older state sit beside the
+// hive, Windows may then replay them over it, so delete or regenerate them
+// when an edit did not finish (a hive without logs, as in a clone's golden
+// image, has nothing to replay). A later SetString refuses the dirty hive
+// with [ErrDirty] until its sequence numbers are made equal again.
 func (h *Hive) SetString(w io.WriterAt, keyPath, valueName, s string) error {
 	data, err := encodeSZ(s)
 	if err != nil {
@@ -67,6 +77,9 @@ func (h *Hive) SetString(w io.WriterAt, keyPath, valueName, s string) error {
 	}
 	if want, got := checksum(hdr), le32(hdr[checksumOff:]); want != got {
 		return corrupt("base block checksum %#x, computed %#x", got, want)
+	}
+	if le32(hdr[flagsOff:])&flagKTMLocked != 0 {
+		return ErrLocked
 	}
 	if le32(hdr[24:]) != h.minor || le32(hdr[36:]) != h.rootOff || le32(hdr[40:]) != h.binsSize {
 		return corrupt("base block changed since Open")

@@ -28,6 +28,10 @@ var (
 	// transaction is pending in the .LOG1/.LOG2 files and Windows would
 	// replay it over any edit made here.
 	ErrDirty = errors.New("regf: hive is dirty (sequence numbers differ); transaction logs are pending")
+	// ErrLocked means the base block flags say a kernel transaction (KTM)
+	// holds the hive (bit 0x1 at offset 144): its state is not settled, so
+	// nothing is written.
+	ErrLocked = errors.New("regf: hive is locked by a kernel transaction (base block flags bit 0)")
 	// ErrNoRoom means the new data does not fit where the old data lives.
 	// Nothing is allocated and the file is never grown.
 	ErrNoRoom = errors.New("regf: new data does not fit in the existing cell")
@@ -42,6 +46,10 @@ const (
 	baseBlockSize = 4096
 	hbinHdrSize   = 32
 	checksumOff   = 508
+	// flagsOff is the base block Flags field; bit 0 says a kernel
+	// transaction locked the hive.
+	flagsOff      = 144
+	flagKTMLocked = 0x1
 	// maxBins bounds the hive bins area: registry hives are limited to 2 GiB.
 	maxBins = 1<<31 - 1
 	// maxInline is the largest data stored in the vk data offset field.
@@ -188,6 +196,13 @@ func (h *Hive) cell(off uint32) ([]byte, int64, error) {
 	n := -s
 	if n < 8 || int64(off)+n > end {
 		return nil, 0, corrupt("cell %#x is free or has size %d", off, s)
+	}
+	// cells are allocated in multiples of 8 bytes, starting on an 8-byte boundary
+	if off%8 != 0 {
+		return nil, 0, corrupt("cell offset %#x is not 8-byte aligned", off)
+	}
+	if n%8 != 0 {
+		return nil, 0, corrupt("cell %#x has size %d, not a multiple of 8", off, n)
 	}
 	d, err := safeio.ReadAtFull(h.r, fo+4, n-4, h.size)
 	if err != nil {

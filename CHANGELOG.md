@@ -1,5 +1,20 @@
 # Changelog
 
+## v0.2.0
+
+Behaviour changes, hence a minor version.
+
+- `SetString` refuses a hive whose base block flags (offset 144) have bit
+  0x1 set, a kernel transaction lock, with the new `ErrLocked`; nothing is
+  written.
+- Key and value names match by upper-case UTF-16 code unit, as Windows does,
+  not by `strings.EqualFold` (the Kelvin sign no longer matches `k`).
+- A cell at an offset that is not a multiple of 8, or whose size is not a
+  multiple of 8, is corrupt.
+- Documented: an interrupted edit leaves the hive dirty and stale
+  `.LOG1`/`.LOG2` files may then be replayed.
+- Fuzz seeds for repeated lists, big data and nested `ri` lists.
+
 ## v0.1.0
 
 First release.

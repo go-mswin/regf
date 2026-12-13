@@ -581,6 +581,9 @@ func TestWriteCorpus(t *testing.T) {
 func FuzzOpen(f *testing.F) {
 	f.Add(sampleHive(6))
 	f.Add(sampleHive(3))
+	for _, b := range seedHives(f) {
+		f.Add(b)
+	}
 	f.Fuzz(func(t *testing.T, b []byte) {
 		h, err := Open(memFile(b), int64(len(b)))
 		if err != nil {
