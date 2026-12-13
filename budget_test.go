@@ -96,6 +96,38 @@ func TestRepeatedRecordsAreBounded(t *testing.T) {
 			t.Fatalf("repeated big list cell: %v", err)
 		}
 	})
+	t.Run("nested ri", func(t *testing.T) {
+		// an ri entry naming another ri, itself valid, is refused: lists nest once
+		b := buildHive(6, 1, &bn{name: "ROOT", kids: []*bn{
+			{name: "K", vals: []bv{{"A", TypeSZ, sz("a"), 30000}}},
+			{name: "P", kids: []*bn{{name: "X"}, {name: "Y"}, {name: "Z"}}},
+		}})
+		h := open(t, b)
+		k, err := h.Key("K")
+		if err != nil {
+			t.Fatal(err)
+		}
+		vs, err := k.vks()
+		if err != nil || len(vs) != 1 {
+			t.Fatalf("vks: %v", err)
+		}
+		bigOff := le32(b[vs[0].dataOff+8:])
+		p, err := h.Key("P")
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, fo, err := h.cell(p.subList)
+		if err != nil {
+			t.Fatal(err)
+		}
+		first := le32(b[int(fo)+4:])
+		copy(b[vs[0].cellOff:], "ri\x01\x00")
+		put32(b[vs[0].cellOff+4:], first)
+		put32(b[int(fo)+4:], bigOff)
+		if _, err := p.Subkeys(); !errors.Is(err, ErrCorrupt) {
+			t.Fatalf("nested ri: %v", err)
+		}
+	})
 	t.Run("subkeys", func(t *testing.T) {
 		b := buildHive(6, 6, &bn{name: "ROOT", kids: []*bn{{name: "P", kids: []*bn{
 			{name: "A" + strings.Repeat("x", 50000)},
