@@ -97,7 +97,7 @@ func TestRead(t *testing.T) {
 
 func TestErrors(t *testing.T) {
 	h := open(t, sampleHive(6))
-	if _, err := h.Key(`Nope`); !errors.Is(err, ErrKeyNotFound) {
+	if err := noPanic(func() error { _, err := h.Key(`Nope`); return err }); !errors.Is(err, ErrKeyNotFound) {
 		t.Errorf("Key: %v", err)
 	}
 	k, _ := h.Key(pathTCP)
@@ -299,6 +299,8 @@ func TestSetStringStale(t *testing.T) {
 	}
 }
 
+var errDiskOnFire = errors.New("disk on fire")
+
 // failW fails the nth write.
 type failW struct {
 	m     memFile
@@ -312,7 +314,7 @@ func (f *failW) WriteAt(p []byte, off int64) (int, error) {
 		if f.short {
 			return 0, nil
 		}
-		return 0, errors.New("disk on fire")
+		return 0, errDiskOnFire
 	}
 	return f.m.WriteAt(p, off)
 }
@@ -324,8 +326,11 @@ func TestSetStringWriteFailures(t *testing.T) {
 			b := append([]byte(nil), orig...)
 			h := open(t, b)
 			err := h.SetString(&failW{m: b, n: n, short: short}, pathCN, "ComputerName", "WIN-1")
-			if err == nil {
-				t.Fatalf("write %d: no error", n)
+			if short && (err == nil || !strings.Contains(err.Error(), "short write")) {
+				t.Fatalf("write %d: %v is not a short write", n, err)
+			}
+			if !short && !errors.Is(err, errDiskOnFire) {
+				t.Fatalf("write %d: %v is not the write error", n, err)
 			}
 			if n >= 2 {
 				// the first write landed: the hive must read as dirty or intact, never torn clean
@@ -442,6 +447,11 @@ func TestCorruptStructures(t *testing.T) {
 		v, _ := h.Key("Select") // point at a vk, not an nk
 		put32(b[l+4:], le32(b[file(v.valList)+4:]))
 	}, walkAll)
+	k3 := cellOf(`Many\K03`)
+	try("nk name overrun", func(b []byte) { put16(b[int(k3.dataOff)+72:], 0x7000) }, func(h *Hive) error {
+		_, err := h.Key(`Many\K03`)
+		return err
+	})
 	try("value list overrun", func(b []byte) { put32(b[int(tcp.dataOff)+36:], 0x7FFFFFF) }, walkAll)
 	try("value not vk", func(b []byte) { b[file(le32(b[file(tcp.valList)+4:]))+4] = 'x' }, walkAll)
 	vkOf := func(b []byte, k *Key, i int) int { return file(le32(b[file(k.valList)+4+4*i:])) + 4 }
