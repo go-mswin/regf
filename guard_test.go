@@ -194,20 +194,23 @@ func TestCurrentControlSetRefusals(t *testing.T) {
 		"zero":           mk(bv{"Current", TypeDWord, dword(0), 0}),
 		"1000":           mk(bv{"Current", TypeDWord, dword(1000), 0}),
 	}
+	ccs := func(b []byte) error {
+		return noPanic(func() error { _, err := open(t, b).CurrentControlSet(); return err })
+	}
 	for name, b := range cases {
-		if _, err := open(t, b).CurrentControlSet(); !errors.Is(err, ErrCorrupt) {
+		if err := ccs(b); !errors.Is(err, ErrCorrupt) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	if _, err := open(t, mk()).CurrentControlSet(); !errors.Is(err, ErrValueNotFound) {
+	if err := ccs(mk()); !errors.Is(err, ErrValueNotFound) {
 		t.Errorf("no Current: %v", err)
 	}
 	nosel := buildHive(6, 6, &bn{name: "ROOT", kids: []*bn{{name: "ControlSet001"}}})
-	if _, err := open(t, nosel).CurrentControlSet(); !errors.Is(err, ErrKeyNotFound) {
+	if err := ccs(nosel); !errors.Is(err, ErrKeyNotFound) {
 		t.Errorf("no Select: %v", err)
 	}
-	if n, err := open(t, mk(bv{"Current", TypeDWord, dword(999), 0})).CurrentControlSet(); err == nil {
-		t.Errorf("999 has no key but resolved to %q", n)
+	if err := ccs(mk(bv{"Current", TypeDWord, dword(999), 0})); !errors.Is(err, ErrKeyNotFound) {
+		t.Errorf("999 has no key: %v", err)
 	}
 }
 

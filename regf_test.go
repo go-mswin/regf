@@ -387,8 +387,9 @@ func TestOpenRejects(t *testing.T) {
 	}
 	for name, m := range mut {
 		b := m(append([]byte(nil), good...))
-		if _, err := Open(memFile(b), int64(len(b))); err == nil {
-			t.Errorf("%s: accepted", name)
+		err := noPanic(func() error { _, err := Open(memFile(b), int64(len(b))); return err })
+		if err == nil || strings.HasPrefix(err.Error(), "panic") {
+			t.Errorf("%s: %v", name, err)
 		}
 	}
 }
@@ -544,10 +545,13 @@ func TestByteFlipsNeverPanic(t *testing.T) {
 	for i := baseBlockSize; i < baseBlockSize+3000; i++ {
 		b := append([]byte(nil), good...)
 		b[i] ^= 0xFF
-		if h, err := Open(memFile(b), int64(len(b))); err == nil {
-			if err := noPanic(func() error { return walk(h) }); err != nil && strings.HasPrefix(err.Error(), "panic") {
-				t.Fatalf("flip at %d: %v", i, err)
-			}
+		var h *Hive
+		err := noPanic(func() (err error) { h, err = Open(memFile(b), int64(len(b))); return })
+		if err == nil {
+			err = noPanic(func() error { return walk(h) })
+		}
+		if err != nil && strings.HasPrefix(err.Error(), "panic") {
+			t.Fatalf("flip at %d: %v", i, err)
 		}
 	}
 }
