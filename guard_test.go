@@ -223,3 +223,17 @@ func TestOpenBinsSize(t *testing.T) {
 		}
 	}
 }
+
+func TestBinSizes(t *testing.T) {
+	good := sampleHive(6)
+	for name, sz := range map[string]uint32{
+		"zero": 0, "unaligned": 4100, "past the bins": le32(good[40:]) + 4096,
+	} {
+		b := append([]byte(nil), good...)
+		put32(b[baseBlockSize+8:], sz)
+		_, err := Open(memFile(b), int64(len(b)))
+		if !errors.Is(err, ErrCorrupt) || !strings.Contains(err.Error(), "has size") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}

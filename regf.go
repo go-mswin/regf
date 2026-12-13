@@ -138,10 +138,9 @@ func Open(r io.ReaderAt, size int64) (*Hive, error) {
 
 func (h *Hive) walkBins() error {
 	var off uint32
-	// The loop is bounded without a counter: every pass advances off by the
-	// bin size, which is checked below to be a non-zero multiple of 4096, so
-	// there are at most binsSize/4096 passes.
-	for off < h.binsSize {
+	// At most binsSize/4096 bins, since every bin is >= 4096 bytes: the bound
+	// is part of the loop condition, not a guard of its own.
+	for pass := uint32(0); pass < h.binsSize/baseBlockSize && off < h.binsSize; pass++ {
 		b, err := safeio.ReadAtFull(h.r, baseBlockSize+int64(off), hbinHdrSize, h.size)
 		if err != nil {
 			return fmt.Errorf("regf: reading hbin at %d: %w", off, err)
