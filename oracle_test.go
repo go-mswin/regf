@@ -57,8 +57,8 @@ func TestOracleHivex(t *testing.T) {
 		}
 		for _, e := range [][3]string{
 			{pathCN, "ComputerName", "GARM-VM-0042"},
-			{pathTCP, "Hostname", "garm-vm-0042"},
-			{pathTCP, "NV Hostname", "garm-vm-0042"},
+			{pathTCP, "Hostname", "garm42"},
+			{pathTCP, "NV Hostname", "garm42"},
 		} {
 			if err := h.SetString(f, e[0], e[1], e[2]); err != nil {
 				t.Fatalf("SetString %v: %v", e[:2], err)
@@ -75,10 +75,10 @@ func TestOracleHivex(t *testing.T) {
 		if got := hivexget(t, file, pathCN, "ComputerName"); got != "GARM-VM-0043" {
 			t.Errorf("minor %d: hivex reads ComputerName %q after edit", minor, got)
 		}
-		if got := hivexget(t, file, pathTCP, "Hostname"); got != "garm-vm-0042" {
+		if got := hivexget(t, file, pathTCP, "Hostname"); got != "garm42" {
 			t.Errorf("minor %d: hivex reads Hostname %q after edit", minor, got)
 		}
-		if got := hivexget(t, file, pathTCP, "NV Hostname"); got != "garm-vm-0042" {
+		if got := hivexget(t, file, pathTCP, "NV Hostname"); got != "garm42" {
 			t.Errorf("minor %d: hivex reads NV Hostname %q after edit", minor, got)
 		}
 		// untouched values read the same
